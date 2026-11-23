@@ -1,0 +1,426 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>四柱干支 暦計算</title>
+  <style>
+    :root {
+      font-family: system-ui, -apple-system, "Hiragino Kaku Gothic ProN", "Yu Gothic", sans-serif;
+      color: #26313b;
+      background: #f6f7f9;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 32px 16px; }
+    main { max-width: 760px; margin: 0 auto; }
+    h1 { margin: 0 0 8px; font-size: 1.5rem; }
+    p, li { line-height: 1.7; }
+    .subtitle, .hint { color: #66727d; font-size: .88rem; }
+    .subtitle { margin: 0 0 20px; }
+    .card { padding: 24px; margin-top: 16px; background: #fff; border: 1px solid #e0e5e9; border-radius: 12px; }
+    .fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+    label { display: block; margin-bottom: 7px; font-size: .9rem; font-weight: 600; }
+    input, select, button { font: inherit; }
+    input, select { width: 100%; padding: 10px; border: 1px solid #cbd2d9; border-radius: 7px; background: #fff; color: inherit; }
+    .setting { margin-top: 16px; }
+    .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 20px; }
+    button { padding: 10px 18px; color: #fff; background: #293d51; border: 0; border-radius: 7px; cursor: pointer; }
+    button:hover { background: #3a546e; }
+    .error { margin: 12px 0 0; color: #a32929; }
+    .pillars { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 16px 0; }
+    .pillar { min-width: 0; padding: 15px 5px; text-align: center; background: #fafbfc; border: 1px solid #e0e5e9; border-radius: 9px; }
+    .pillar-label { font-size: .82rem; color: #66727d; }
+    .pillar-kanji { margin: 7px 0 4px; font-size: 2rem; font-weight: 650; }
+    .pillar-reading { font-size: .76rem; color: #66727d; }
+    .details { display: grid; grid-template-columns: 135px 1fr; gap: 10px 14px; font-size: .89rem; }
+    .details dt { color: #66727d; }
+    .details dd { margin: 0; overflow-wrap: anywhere; }
+    .notice { margin-top: 12px; padding: 11px 13px; background: #f8f6f0; border-radius: 7px; font-size: .87rem; line-height: 1.65; }
+    details summary { cursor: pointer; font-weight: 600; }
+    details ul { margin-bottom: 0; padding-left: 23px; font-size: .88rem; }
+    @media (max-width: 560px) {
+      .card { padding: 16px; }
+      .fields { grid-template-columns: 1fr; }
+      .pillars { gap: 5px; }
+      .pillar { padding: 12px 2px; }
+      .pillar-kanji { font-size: 1.55rem; }
+      .details { grid-template-columns: 105px 1fr; }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <h1>四柱干支 暦計算</h1>
+  <p class="subtitle">立春・節入りを基準に、年柱・月柱・日柱・時柱を算出します。時刻は日本標準時（JST）です。</p>
+
+  <section class="card" aria-label="入力">
+    <div class="fields">
+      <div>
+        <label for="birthDate">日付</label>
+        <input id="birthDate" type="date" min="1900-01-01" max="2099-12-31" value="1984-07-29">
+      </div>
+      <div>
+        <label for="birthTime">時刻（任意）</label>
+        <input id="birthTime" type="time" step="60" value="15:00">
+      </div>
+    </div>
+    <div class="setting">
+      <label for="dayBoundary">日柱の切り替え時刻</label>
+      <select id="dayBoundary">
+        <option value="0">0:00（初期設定）</option>
+        <option value="23">23:00</option>
+      </select>
+    </div>
+    <div class="actions">
+      <button id="calculateButton" type="button">計算する</button>
+      <span class="hint">時刻が空欄の場合、時柱は算出しません。</span>
+    </div>
+    <p id="error" class="error" role="alert" hidden></p>
+  </section>
+
+  <section class="card" aria-live="polite">
+    <strong>計算結果</strong>
+    <div id="pillars" class="pillars"></div>
+    <dl id="details" class="details"></dl>
+    <div id="notices"></div>
+  </section>
+
+  <details class="card">
+    <summary>計算基準と注意事項</summary>
+    <ul>
+      <li>年柱は立春、月柱は12の「節」の節入りを境界とします。月干支には五虎遁を使用します。</li>
+      <li>日柱は2000年1月1日＝戊午を起点とする60日周期です。日界は画面上で選択できます。</li>
+      <li>時柱は子刻（23:00～0:59）から始まる2時間刻みの十二時辰と、五鼠遁を使用します。</li>
+      <li>日時はJSTとして扱います。出生地による真太陽時補正はありません。</li>
+      <li>節入り時刻は簡易天文式による近似計算です。境界付近では公式暦と照合してください。</li>
+      <li>対象は1900～2099年のグレゴリオ暦です。入力データは外部送信しません。</li>
+    </ul>
+  </details>
+</main>
+
+<script>
+'use strict';
+
+/* =============================================================
+ * 1. 設定・定数
+ *    流派の違いを追加するときは、まずここに設定を定義します。
+ * ============================================================= */
+const CONFIG = Object.freeze({
+  minYear: 1900,
+  maxYear: 2099,
+  timeZoneHours: 9,                  // 日本標準時（JST）
+  defaultHourIfUnknown: 12,          // 時刻未入力時の年柱・月柱判定
+  nearTermWarningMinutes: 30,       // 節入り近傍の注意表示
+  dayAnchor: { year: 2000, month: 1, day: 1, cycleIndex: 54 }, // 戊午
+  yearAnchor: { year: 1984, cycleIndex: 0 }                     // 甲子年
+});
+
+const STEMS = ['甲', '乙', '丙', '丁', '戊', '己', '庚', '辛', '壬', '癸'];
+const BRANCHES = ['子', '丑', '寅', '卯', '辰', '巳', '午', '未', '申', '酉', '戌', '亥'];
+const STEM_READINGS = ['きのえ', 'きのと', 'ひのえ', 'ひのと', 'つちのえ', 'つちのと', 'かのえ', 'かのと', 'みずのえ', 'みずのと'];
+const BRANCH_READINGS = ['ね', 'うし', 'とら', 'う', 'たつ', 'み', 'うま', 'ひつじ', 'さる', 'とり', 'いぬ', 'い'];
+
+// 各月の切り替えに用いる12の「節」。配列の先頭が寅月（立春）。
+const MONTH_TERMS = [
+  { name: '立春', month: 2, day: 4, longitude: 315 },
+  { name: '啓蟄', month: 3, day: 6, longitude: 345 },
+  { name: '清明', month: 4, day: 5, longitude: 15 },
+  { name: '立夏', month: 5, day: 5, longitude: 45 },
+  { name: '芒種', month: 6, day: 6, longitude: 75 },
+  { name: '小暑', month: 7, day: 7, longitude: 105 },
+  { name: '立秋', month: 8, day: 7, longitude: 135 },
+  { name: '白露', month: 9, day: 7, longitude: 165 },
+  { name: '寒露', month: 10, day: 8, longitude: 195 },
+  { name: '立冬', month: 11, day: 7, longitude: 225 },
+  { name: '大雪', month: 12, day: 7, longitude: 255 },
+  { name: '小寒', month: 1, day: 6, longitude: 285 }
+];
+
+/* =============================================================
+ * 2. 汎用関数
+ * ============================================================= */
+const positiveMod = (n, divisor) => ((n % divisor) + divisor) % divisor;
+const toRadians = degrees => degrees * Math.PI / 180;
+const pad2 = n => String(n).padStart(2, '0');
+
+function calendarDayNumber(year, month, day) {
+  return Math.floor(Date.UTC(year, month - 1, day) / 86400000);
+}
+
+function dateTimeToUTC({ year, month, day, hour, minute }) {
+  return Date.UTC(year, month - 1, day, hour - CONFIG.timeZoneHours, minute);
+}
+
+function formatJST(timestamp) {
+  const d = new Date(timestamp + CONFIG.timeZoneHours * 3600000);
+  return `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())} ` +
+         `${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())} JST`;
+}
+
+function sexagenary(cycleIndex) {
+  const index = positiveMod(cycleIndex, 60);
+  const stemIndex = index % 10;
+  const branchIndex = index % 12;
+  return {
+    index,
+    stemIndex,
+    branchIndex,
+    kanji: STEMS[stemIndex] + BRANCHES[branchIndex],
+    reading: STEM_READINGS[stemIndex] + BRANCH_READINGS[branchIndex]
+  };
+}
+
+// 天干と地支の組から、60干支の位置を求める。
+function cycleIndexFromStemBranch(stemIndex, branchIndex) {
+  for (let index = 0; index < 60; index++) {
+    if (index % 10 === stemIndex && index % 12 === branchIndex) return index;
+  }
+  throw new Error('天干と地支の組み合わせが不正です。');
+}
+
+/* =============================================================
+ * 3. 節入り計算（天文計算）
+ *    将来、公式の節気データを採用する場合は、この領域を差し替えます。
+ * ============================================================= */
+const termTimestampCache = new Map();
+
+// 見かけの太陽黄経。Meeus / NOAA に基づく簡易近似式。
+function apparentSolarLongitude(timestamp) {
+  const julianDay = timestamp / 86400000 + 2440587.5;
+  const t = (julianDay - 2451545.0) / 36525;
+  const meanLongitude = positiveMod(280.46646 + t * (36000.76983 + t * 0.0003032), 360);
+  const meanAnomaly = positiveMod(357.52911 + t * (35999.05029 - 0.0001537 * t), 360);
+  const equationOfCenter =
+    (1.914602 - t * (0.004817 + 0.000014 * t)) * Math.sin(toRadians(meanAnomaly)) +
+    (0.019993 - 0.000101 * t) * Math.sin(toRadians(2 * meanAnomaly)) +
+    0.000289 * Math.sin(toRadians(3 * meanAnomaly));
+  const omega = 125.04 - 1934.136 * t;
+  return positiveMod(meanLongitude + equationOfCenter - 0.00569 - 0.00478 * Math.sin(toRadians(omega)), 360);
+}
+
+function signedAngularDifference(actual, target) {
+  return positiveMod(actual - target + 180, 360) - 180;
+}
+
+// 指定年における一つの節の通過時刻（UTCミリ秒）。二分探索で求める。
+function getTermTimestamp(year, term) {
+  const key = `${year}:${term.name}`;
+  if (termTimestampCache.has(key)) return termTimestampCache.get(key);
+
+  const roughTime = Date.UTC(year, term.month - 1, term.day, 3);
+  let left = roughTime - 5 * 86400000;
+  let right = roughTime + 5 * 86400000;
+  for (let i = 0; i < 55; i++) {
+    const middle = (left + right) / 2;
+    if (signedAngularDifference(apparentSolarLongitude(middle), term.longitude) < 0) {
+      left = middle;
+    } else {
+      right = middle;
+    }
+  }
+  const result = (left + right) / 2;
+  termTimestampCache.set(key, result);
+  return result;
+}
+
+function getSurroundingTerms(timestamp, year) {
+  const allTerms = [];
+  for (let termYear = year - 1; termYear <= year + 1; termYear++) {
+    MONTH_TERMS.forEach((term, monthIndex) => {
+      allTerms.push({
+        ...term,
+        timestamp: getTermTimestamp(termYear, term),
+        monthIndex,
+        // 小寒だけは前年の立春から続く「丑月」に属する。
+        solarYear: monthIndex === 11 ? termYear - 1 : termYear
+      });
+    });
+  }
+  allTerms.sort((a, b) => a.timestamp - b.timestamp);
+  const nextIndex = allTerms.findIndex(term => term.timestamp > timestamp);
+  if (nextIndex < 1) throw new Error('節入りの計算に失敗しました。');
+  return { previous: allTerms[nextIndex - 1], next: allTerms[nextIndex], all: allTerms };
+}
+
+/* =============================================================
+ * 4. 四柱の算出（暦法・命式の計算規則）
+ *    年柱：立春 / 月柱：節入り / 日柱：60日周期 / 時柱：十二時辰
+ * ============================================================= */
+function getYearPillar(solarYear) {
+  return sexagenary(solarYear - CONFIG.yearAnchor.year + CONFIG.yearAnchor.cycleIndex);
+}
+
+// 五虎遁：甲・己年は丙寅月から始まる。
+function getMonthPillar(yearPillar, monthIndex) {
+  const branchIndex = positiveMod(2 + monthIndex, 12);
+  const stemIndex = positiveMod(2 * (yearPillar.stemIndex % 5) + 2 + monthIndex, 10);
+  return sexagenary(cycleIndexFromStemBranch(stemIndex, branchIndex));
+}
+
+function getDayPillar(dateTime, dayBoundaryHour) {
+  const anchor = CONFIG.dayAnchor;
+  const daysSinceAnchor = calendarDayNumber(dateTime.year, dateTime.month, dateTime.day) -
+    calendarDayNumber(anchor.year, anchor.month, anchor.day);
+  // 日界を23時とする方式では、23:00以降を翌日の日柱とする。
+  const advance = dateTime.hasTime && dayBoundaryHour === 23 && dateTime.hour === 23 ? 1 : 0;
+  return sexagenary(anchor.cycleIndex + daysSinceAnchor + advance);
+}
+
+// 五鼠遁：甲・己日は甲子刻から始まる。
+function getHourPillar(dayPillar, hour) {
+  const branchIndex = Math.floor((hour + 1) / 2) % 12;
+  const stemIndex = positiveMod(2 * (dayPillar.stemIndex % 5) + branchIndex, 10);
+  return sexagenary(cycleIndexFromStemBranch(stemIndex, branchIndex));
+}
+
+function validateDateTime(input) {
+  const { year, month, day, hour, minute } = input;
+  if (![year, month, day, hour, minute].every(Number.isInteger)) throw new Error('日時を正しく入力してください。');
+  if (year < CONFIG.minYear || year > CONFIG.maxYear) {
+    throw new Error(`対象年は${CONFIG.minYear}～${CONFIG.maxYear}年です。`);
+  }
+  const d = new Date(Date.UTC(year, month - 1, day));
+  if (d.getUTCFullYear() !== year || d.getUTCMonth() !== month - 1 || d.getUTCDate() !== day) {
+    throw new Error('存在しない日付です。');
+  }
+  if (hour < 0 || hour > 23 || minute < 0 || minute > 59) throw new Error('正しい時刻を入力してください。');
+}
+
+// UIに依存しない純粋な計算窓口。将来の占術計算はこの戻り値を利用する。
+function calculatePillars(input, options = {}) {
+  const dayBoundaryHour = options.dayBoundaryHour ?? 0;
+  if (dayBoundaryHour !== 0 && dayBoundaryHour !== 23) throw new Error('未対応の日界設定です。');
+  validateDateTime(input);
+
+  const timestamp = dateTimeToUTC(input);
+  const terms = getSurroundingTerms(timestamp, input.year);
+  const year = getYearPillar(terms.previous.solarYear);
+  const month = getMonthPillar(year, terms.previous.monthIndex);
+  const day = getDayPillar(input, dayBoundaryHour);
+  const hour = input.hasTime ? getHourPillar(day, input.hour) : null;
+
+  const dayStart = dateTimeToUTC({ ...input, hour: 0, minute: 0 });
+  const termsOnDate = terms.all.filter(term => term.timestamp >= dayStart && term.timestamp < dayStart + 86400000);
+
+  return { year, month, day, hour, terms, termsOnDate, timestamp, input, dayBoundaryHour };
+}
+
+/* =============================================================
+ * 5. 入出力・画面表示
+ *    この領域は計算規則に依存させず、表示処理に限定します。
+ * ============================================================= */
+const element = id => document.getElementById(id);
+
+function readForm() {
+  const dateString = element('birthDate').value;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateString)) throw new Error('日付を入力してください。');
+  const [year, month, day] = dateString.split('-').map(Number);
+
+  const timeString = element('birthTime').value;
+  if (timeString && !/^\d{2}:\d{2}$/.test(timeString)) throw new Error('時刻を正しく入力してください。');
+  const hasTime = timeString !== '';
+  const [hour, minute] = hasTime ? timeString.split(':').map(Number) : [CONFIG.defaultHourIfUnknown, 0];
+
+  return {
+    input: { year, month, day, hour, minute, hasTime },
+    options: { dayBoundaryHour: Number(element('dayBoundary').value) }
+  };
+}
+
+function makePillarElement(label, pillar) {
+  const card = document.createElement('div');
+  card.className = 'pillar';
+  for (const [className, content] of [
+    ['pillar-label', label],
+    ['pillar-kanji', pillar?.kanji ?? '—'],
+    ['pillar-reading', pillar?.reading ?? '時刻未入力']
+  ]) {
+    const node = document.createElement('div');
+    node.className = className;
+    node.textContent = content;
+    card.append(node);
+  }
+  return card;
+}
+
+function renderPillars(result) {
+  element('pillars').replaceChildren(
+    makePillarElement('年柱', result.year),
+    makePillarElement('月柱', result.month),
+    makePillarElement('日柱', result.day),
+    makePillarElement('時柱', result.hour)
+  );
+}
+
+function renderDetails(result) {
+  const rows = [
+    ['適用年', `${result.terms.previous.solarYear}年（立春基準）`],
+    ['直前の節入り', `${result.terms.previous.name}：${formatJST(result.terms.previous.timestamp)}`],
+    ['次の節入り', `${result.terms.next.name}：${formatJST(result.terms.next.timestamp)}`]
+  ];
+  const nodes = [];
+  for (const [key, value] of rows) {
+    const dt = document.createElement('dt');
+    const dd = document.createElement('dd');
+    dt.textContent = key;
+    dd.textContent = value;
+    nodes.push(dt, dd);
+  }
+  element('details').replaceChildren(...nodes);
+}
+
+function renderNotices(result) {
+  const messages = [];
+  if (!result.input.hasTime) {
+    messages.push(`時刻が未入力のため時柱は未算出です。年柱・月柱は仮に${CONFIG.defaultHourIfUnknown}:00 JSTで判定しました。`);
+    if (result.termsOnDate.length) messages.push('この日は節入り日です。出生時刻によって年柱または月柱が異なる場合があります。');
+  } else {
+    const nearestMinutes = Math.min(
+      Math.abs(result.timestamp - result.terms.previous.timestamp),
+      Math.abs(result.timestamp - result.terms.next.timestamp)
+    ) / 60000;
+    if (nearestMinutes < CONFIG.nearTermWarningMinutes) {
+      messages.push('節入り時刻に近いため、公式の暦データで確認してください。');
+    }
+  }
+  if (result.input.hasTime && result.input.hour === 23) {
+    messages.push('23時台は日柱の切り替え規則によって結果が異なります。');
+  }
+  element('notices').replaceChildren(...messages.map(message => {
+    const note = document.createElement('div');
+    note.className = 'notice';
+    note.textContent = message;
+    return note;
+  }));
+}
+
+function showCalculation() {
+  const error = element('error');
+  error.hidden = true;
+  try {
+    const { input, options } = readForm();
+    const result = calculatePillars(input, options);
+    renderPillars(result);
+    renderDetails(result);
+    renderNotices(result);
+  } catch (exception) {
+    error.textContent = exception.message;
+    error.hidden = false;
+    // 不正な入力のあとに、古い結果を残さない。
+    element('pillars').replaceChildren();
+    element('details').replaceChildren();
+    element('notices').replaceChildren();
+  }
+}
+
+/* =============================================================
+ * 6. 起動
+ * ============================================================= */
+element('calculateButton').addEventListener('click', showCalculation);
+for (const id of ['birthDate', 'birthTime', 'dayBoundary']) {
+  element(id).addEventListener('change', showCalculation);
+}
+showCalculation();
+</script>
+</body>
+</html>
